@@ -6,9 +6,11 @@
    page -> worker  {type:"start", files:{name: ArrayBuffer}, args:[...], speed}
                    {type:"input", bytes: Uint8Array}   console (UART0 RX)
                    {type:"pin", pin, value}            input pin level from the page
+                   {type:"adc", pin, mv}               analog input voltage (slider)
                    {type:"speed", value}               virtual ms per wall ms
                    {type:"stop"}                       (tests; the page terminates the worker)
    worker -> page  {type:"output", text}  {type:"gpio", pin, out, value}
+                   {type:"pwm", pin, freq, duty}  (duty in 1/10000)
                    {type:"time", ms}      {type:"done", code, message}            */
 
 const EBADF = 8, EINVAL = 28, ENOENT = 44, ENOSYS = 52;
@@ -20,6 +22,7 @@ let inst = null, memory = null, exports = null;
 let outBuf = "";
 let running = false, speed = 1, lastWall = 0, timer = null;
 const pinLevels = new Map();          /* pin -> 0/1 from the page */
+const adcLevels = new Map();          /* pin -> millivolts from the page's sliders */
 const pendingInput = [];
 
 class ProcExit extends Error {
@@ -208,7 +211,9 @@ async function start({ wasmUrl = "c3_interp.wasm", files, args, speed: sp = 1 })
     wasi_snapshot_preview1: makeWasi(fs),
     c3web: {
       gpio_changed(pin, out, value) { postMessage({ type: "gpio", pin, out, value }); },
-      gpio_read(pin) { return pinLevels.has(pin) ? pinLevels.get(pin) : -1; }
+      gpio_read(pin) { return pinLevels.has(pin) ? pinLevels.get(pin) : -1; },
+      pwm_changed(pin, freq, duty) { postMessage({ type: "pwm", pin, freq, duty }); },
+      adc_read(pin) { return adcLevels.has(pin) ? adcLevels.get(pin) : -1; }
     }
   });
   exports = inst.exports;
@@ -236,6 +241,8 @@ onmessage = ({ data }) => {
   } else if (data.type === "input") {
     pendingInput.push(data.bytes);
     if (running && !timer) timer = setTimeout(tick, 0);
+  } else if (data.type === "adc") {
+    adcLevels.set(data.pin, Math.max(0, Math.min(3300, data.mv | 0)));
   } else if (data.type === "pin") {
     pinLevels.set(data.pin, data.value ? 1 : 0);
   } else if (data.type === "speed") {

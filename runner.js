@@ -11,8 +11,11 @@ const APPS = {
     files: { "app.elf": "apps/micropython.elf", "partitions.bin": "apps/partitions.bin" },
     args: ["--flash-mb", "4", "--partitions", "partitions.bin"],
     mode: "raw",
-    hint: "The official esp32 port, unchanged. Try machine.Pin(8, machine.Pin.OUT).on(), or press Send script for the button/LED demo (SWITCH off: blink, BUTTON toggles LED3 by interrupt; SWITCH on: reaction game; Ctrl-C stops). Files you write live in the emulated flash until you stop.",
-    script: "# Button + LED demo for the c3_interp board\n#   SWITCH off: LED blinks; each BUTTON press toggles LED3 (via an interrupt)\n#   SWITCH on:  reaction game - press BUTTON as soon as LED2 lights\n#   Ctrl-C stops\nimport machine, time, random\n\nled  = machine.Pin(8, machine.Pin.OUT)\nled2 = machine.Pin(2, machine.Pin.OUT)\nled3 = machine.Pin(3, machine.Pin.OUT)\nbtn  = machine.Pin(9, machine.Pin.IN)\nsw   = machine.Pin(4, machine.Pin.IN)\n\npresses = 0\ndef on_press(pin):\n    global presses\n    presses += 1\n    led3.value(not led3.value())\n\nirq = btn.irq(trigger=machine.Pin.IRQ_RISING, handler=on_press)\n\ndef reaction():\n    led.off()\n    print(\"get ready...\")\n    time.sleep_ms(random.randint(1000, 3000))\n    if btn.value():\n        print(\"too early!\")\n        return\n    led2.on()\n    t0 = time.ticks_ms()\n    while not btn.value():\n        if time.ticks_diff(time.ticks_ms(), t0) > 3000:\n            led2.off()\n            print(\"too slow\")\n            return\n        time.sleep_ms(1)\n    led2.off()\n    print(\"reaction:\", time.ticks_diff(time.ticks_ms(), t0), \"ms\")\n    while btn.value():\n        time.sleep_ms(10)\n\nprint(\"SWITCH off: blink + BUTTON toggles LED3; SWITCH on: reaction game\")\ntry:\n    while True:\n        if sw.value():\n            reaction()\n        else:\n            led.value(not led.value())\n            time.sleep_ms(300)\nexcept KeyboardInterrupt:\n    for p in (led, led2, led3):\n        p.off()\n    print(\"stopped after\", presses, \"button presses\")\n"
+    hint: "The official esp32 port, unchanged. Try machine.Pin(8, machine.Pin.OUT).on(), or pick an example and press Send script: the button/LED demo (SWITCH off: blink, BUTTON toggles LED3 by interrupt; SWITCH on: reaction game) or the PWM dimmer (the POT slider sets the LED's brightness). Ctrl-C stops. Files you write live in the emulated flash until you stop.",
+    scripts: {
+      "Button + LED demo": "# Button + LED demo for the c3_interp board\n#   SWITCH off: LED blinks; each BUTTON press toggles LED3 (via an interrupt)\n#   SWITCH on:  reaction game - press BUTTON as soon as LED2 lights\n#   Ctrl-C stops\nimport machine, time, random\n\nled  = machine.Pin(8, machine.Pin.OUT)\nled2 = machine.Pin(2, machine.Pin.OUT)\nled3 = machine.Pin(3, machine.Pin.OUT)\nbtn  = machine.Pin(9, machine.Pin.IN)\nsw   = machine.Pin(4, machine.Pin.IN)\n\npresses = 0\ndef on_press(pin):\n    global presses\n    presses += 1\n    led3.value(not led3.value())\n\nirq = btn.irq(trigger=machine.Pin.IRQ_RISING, handler=on_press)\n\ndef reaction():\n    led.off()\n    print(\"get ready...\")\n    time.sleep_ms(random.randint(1000, 3000))\n    if btn.value():\n        print(\"too early!\")\n        return\n    led2.on()\n    t0 = time.ticks_ms()\n    while not btn.value():\n        if time.ticks_diff(time.ticks_ms(), t0) > 3000:\n            led2.off()\n            print(\"too slow\")\n            return\n        time.sleep_ms(1)\n    led2.off()\n    print(\"reaction:\", time.ticks_diff(time.ticks_ms(), t0), \"ms\")\n    while btn.value():\n        time.sleep_ms(10)\n\nprint(\"SWITCH off: blink + BUTTON toggles LED3; SWITCH on: reaction game\")\ntry:\n    while True:\n        if sw.value():\n            reaction()\n        else:\n            led.value(not led.value())\n            time.sleep_ms(300)\nexcept KeyboardInterrupt:\n    for p in (led, led2, led3):\n        p.off()\n    print(\"stopped after\", presses, \"button presses\")\n",
+      "PWM dimmer (POT slider -> LED)": "# PWM dimmer for the c3_interp board\n#   POT slider (GPIO1, ADC) sets the LED's brightness; LED2 breathes\n#   Ctrl-C stops\nimport machine, time\n\npot  = machine.ADC(machine.Pin(1), atten=machine.ADC.ATTN_11DB)   # 0 - about 2.8 V\nled  = machine.PWM(machine.Pin(8), freq=1000, duty_u16=0)\nled2 = machine.PWM(machine.Pin(2), freq=1000, duty_u16=0)\n\nprint(\"move the POT slider; Ctrl-C stops\")\nlast = -1000\ni = 0\ntry:\n    while True:\n        led.duty_u16(pot.read_u16())\n        b = i % 40\n        b = b if b < 20 else 40 - b\n        led2.duty_u16(b * b * 163)            # 0 .. 65200, eased\n        mv = pot.read_uv() // 1000\n        if abs(mv - last) >= 100:\n            print(\"POT\", mv, \"mV -> LED\", pot.read_u16() * 100 // 65535, \"%\")\n            last = mv\n        i += 1\n        time.sleep_ms(50)\nexcept KeyboardInterrupt:\n    led.deinit()\n    led2.deinit()\n    print(\"stopped\")\n"
+    }
   },
   lua: {
     label: "Lua 5.4.7 (lua -i)",
@@ -56,14 +59,15 @@ const BOARD = {
     { pin: 2, name: "LED2", dir: "out" },
     { pin: 3, name: "LED3", dir: "out" },
     { pin: 9, name: "BUTTON", dir: "in", initial: 0 },
-    { pin: 4, name: "SWITCH", dir: "in", initial: 0 }
+    { pin: 4, name: "SWITCH", dir: "in", initial: 0 },
+    { pin: 1, name: "POT", dir: "in", mv: 1650 }
   ]
 };
 
 const $ = (id) => document.getElementById(id);
 const appSel = $("app"), speedSel = $("speed"), runBtn = $("run"), stopBtn = $("stop"), ctrlcBtn = $("ctrlc");
 const statusEl = $("status"), clockEl = $("clock"), termEl = $("term"), pinsEl = $("pins");
-const scriptEl = $("script"), sendBtn = $("send");
+const scriptEl = $("script"), sendBtn = $("send"), exampleSel = $("example");
 
 let worker = null, app = null, lineBuf = "";
 const encoder = new TextEncoder();
@@ -134,7 +138,20 @@ function buildBoard() {
     const name = document.createElement("span"); name.className = "name"; name.textContent = "GPIO" + p.pin + " " + p.name;
     div.append(led, name);
     const st = { led, level: p.initial || 0, p };
-    if (p.dir === "in") {
+    if (p.dir === "out") {
+      st.info = document.createElement("span"); st.info.className = "pwm"; div.append(st.info);
+    } else if (p.mv !== undefined) {
+      /* analog input (ADC): a slider in millivolts; digital reads see >= 1.65 V as high */
+      st.mv = p.mv; st.level = p.mv >= 1650 ? 1 : 0;
+      const r = document.createElement("input"); r.type = "range"; r.min = 0; r.max = 3300; r.step = 10; r.value = p.mv;
+      r.setAttribute("aria-label", p.name + " millivolts");
+      st.info = document.createElement("span"); st.info.className = "pwm";
+      r.addEventListener("input", () => {
+        st.mv = Number(r.value); st.level = st.mv >= 1650 ? 1 : 0; showPin(st);
+        sendAdc(p.pin, st.mv); sendPin(p.pin, st.level);
+      });
+      div.append(r, st.info);
+    } else if (p.dir === "in") {
       const b = document.createElement("button"); b.type = "button";
       if (p.name === "BUTTON") {
         b.textContent = "press";
@@ -153,14 +170,35 @@ function buildBoard() {
   }
 }
 function showPin(st) {
-  if (st.p.dir === "in") { st.led.classList.toggle("high", !!st.level); st.led.textContent = st.level ? "HIGH" : "LOW"; }
-  else st.led.classList.toggle("on", !!st.level);
+  if (st.p.dir === "in") {
+    if (st.mv !== undefined) { st.led.classList.add("high"); st.led.textContent = "ADC"; st.info.textContent = (st.mv / 1000).toFixed(2) + " V"; return; }
+    st.led.classList.toggle("high", !!st.level); st.led.textContent = st.level ? "HIGH" : "LOW";
+    return;
+  }
+  if (st.duty !== undefined) {                     /* PWM: brightness follows the duty */
+    const d = st.duty / 10000;
+    st.led.classList.toggle("on", d > 0);
+    st.led.style.opacity = d > 0 ? String(0.25 + 0.75 * Math.sqrt(d)) : "";
+    st.info.textContent = "PWM " + (st.duty / 100).toFixed(1) + "% @ " + st.freq + " Hz";
+  } else {
+    st.led.classList.toggle("on", !!st.level);
+    st.led.style.opacity = "";
+    st.info.textContent = "";
+  }
+}
+function sendAdc(pin, mv) { if (worker) worker.postMessage({ type: "adc", pin, mv }); }
+function pwmChanged(pin, freq, duty) {
+  const st = pinEls.get(pin);
+  if (!st || st.p.dir !== "out") return;
+  st.duty = duty; st.freq = freq;
+  showPin(st);
 }
 function sendPin(pin, v) { if (worker) worker.postMessage({ type: "pin", pin, value: v }); }
 function gpioChanged(pin, out, value) {
   const st = pinEls.get(pin);
   if (!st || st.p.dir !== "out") return;
   st.level = out ? value : 0;
+  st.duty = undefined;
   showPin(st);
 }
 
@@ -201,17 +239,18 @@ async function run() {
     worker.onmessage = ({ data }) => {
       if (data.type === "output") termWrite(data.text);
       else if (data.type === "gpio") gpioChanged(data.pin, data.out, data.value);
+      else if (data.type === "pwm") pwmChanged(data.pin, data.freq, data.duty);
       else if (data.type === "time") clockEl.textContent = "t = " + (data.ms / 1000).toFixed(2) + " s";
       else if (data.type === "done") stop(data.message);
     };
     worker.onerror = (e) => { e.preventDefault(); stop("Error: " + e.message); };
-    for (const st of pinEls.values()) if (st.p.dir === "in") sendPin(st.p.pin, st.level);
+    for (const st of pinEls.values()) if (st.p.dir === "in") { sendPin(st.p.pin, st.level); if (st.mv !== undefined) sendAdc(st.p.pin, st.mv); }
     const args = ["--rom", "rom.elf", "--gpio", "board.json", ...app.args, "app.elf"];
     worker.postMessage({ type: "start", files, args, speed: Number(speedSel.value) },
                        Object.values(files));
     statusEl.textContent = "Running " + app.label + ".";
-    scriptEl.value = app.script;
-    sendBtn.disabled = !app.script;
+    if (!scriptEl.value.trim()) fillExamples(app);
+    sendBtn.disabled = !scriptEl.value.trim();
     $("modehint").textContent = app.mode === "raw" ? "Keys go straight to MicroPython (Tab completes, Ctrl-C interrupts)."
                                                   : "Lines are sent on Enter.";
     termEl.focus();
@@ -269,8 +308,20 @@ ctrlcBtn.addEventListener("click", () => { sendBytes("\x03"); termEl.focus(); })
 sendBtn.addEventListener("click", () => sendScript(scriptEl.value));
 scriptEl.addEventListener("input", () => { sendBtn.disabled = !worker || !scriptEl.value.trim(); });
 speedSel.addEventListener("change", () => { if (worker) worker.postMessage({ type: "speed", value: Number(speedSel.value) }); });
-appSel.addEventListener("change", () => { $("apphint").textContent = APPS[appSel.value].hint; scriptEl.value = APPS[appSel.value].script; });
+function scriptsOf(a) { return a.scripts || (a.script ? { "Example": a.script } : {}); }
+function fillExamples(a) {
+  const sc = scriptsOf(a);
+  exampleSel.textContent = "";
+  for (const k of Object.keys(sc)) { const o = document.createElement("option"); o.value = o.textContent = k; exampleSel.append(o); }
+  exampleSel.hidden = Object.keys(sc).length < 2;
+  scriptEl.value = Object.values(sc)[0] || "";
+}
+exampleSel.addEventListener("change", () => {
+  scriptEl.value = scriptsOf(APPS[appSel.value])[exampleSel.value] || "";
+  sendBtn.disabled = !worker || !scriptEl.value.trim();
+});
+appSel.addEventListener("change", () => { $("apphint").textContent = APPS[appSel.value].hint; fillExamples(APPS[appSel.value]); });
 $("apphint").textContent = APPS[appSel.value].hint;
-scriptEl.value = APPS[appSel.value].script;
+fillExamples(APPS[appSel.value]);
 buildBoard();
 render();

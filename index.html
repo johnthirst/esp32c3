@@ -35,6 +35,8 @@
     .pin .name { font-family: ui-monospace, Consolas, monospace; font-size: 13px; flex: 1; }
     .pin button { padding: .2rem .6rem; font-size: 13px; }
     .pin button.down { background: #0969da; color: #fff; }
+    .pin .pwm { font: 11px ui-monospace, Consolas, monospace; color: #57606a; }
+    .pin input[type=range] { width: 8rem; }
     .hint { font-size: 13px; color: #57606a; }
     textarea { width: 100%; box-sizing: border-box; font: 13px ui-monospace, Consolas, monospace; padding: .5rem; border: 1px solid #bbb; border-radius: 4px; }
     footer { margin-top: 1.5rem; font-size: 13px; color: #57606a; }
@@ -57,6 +59,7 @@
     <button id="run" type="button">Run</button>
     <button id="stop" type="button" disabled>Stop</button>
     <button id="ctrlc" type="button" disabled title="Send Ctrl-C">Ctrl-C</button>
+    <select id="example" aria-label="Example script" title="Example script"></select>
     <button id="send" type="button" disabled title="Send the script below to the REPL">Send script</button>
     <span id="status" role="status">Ready.</span>
     <span id="clock"></span>
@@ -75,7 +78,7 @@
     <div class="board">
       <h3>Board: GPIO</h3>
       <div id="pins"></div>
-      <p class="hint">Outputs light up when the firmware drives them high; inputs show the level the firmware reads (BUTTON is high while held, SWITCH toggles). Nothing lights until code drives a pin: try <em>Send script</em>.</p>
+      <p class="hint">Outputs light up when the firmware drives them high, and dim with PWM (duty and frequency shown). Inputs show the level the firmware reads (BUTTON is high while held, SWITCH toggles); POT is an analog voltage for the ADC. Nothing lights until code drives a pin: try <em>Send script</em>.</p>
     </div>
   </div>
 
