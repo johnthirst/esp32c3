@@ -1,0 +1,270 @@
+"use strict";
+/* runner.js - the page: firmware choice, a small terminal on UART0, the GPIO
+   board, and the worker (c3-worker.js) that runs c3_interp.wasm. */
+
+/* mode "raw": every key goes to the firmware, which echoes and edits the
+   line itself (MicroPython).  mode "line": the page edits and echoes a line
+   and sends it on Enter (Lua, mirb and C apps read lines with no echo). */
+const APPS = {
+  micropython: {
+    label: "MicroPython 1.29.0 REPL",
+    files: { "app.elf": "apps/micropython.elf", "partitions.bin": "apps/partitions.bin" },
+    args: ["--flash-mb", "4", "--partitions", "partitions.bin"],
+    mode: "raw",
+    hint: "The official esp32 port, unchanged. Try machine.Pin(8, machine.Pin.OUT).on(), or send the blink script below. Files you write live in the emulated flash until you stop.",
+    script: "import machine, time\nled = machine.Pin(8, machine.Pin.OUT)\nbtn = machine.Pin(9, machine.Pin.IN)\nsw = machine.Pin(4, machine.Pin.IN)\nfor i in range(20):\n    led.value(not led.value())\n    machine.Pin(2, machine.Pin.OUT).value(btn.value())\n    machine.Pin(3, machine.Pin.OUT).value(sw.value())\n    print(\"tick\", i, \"button\", btn.value(), \"switch\", sw.value())\n    time.sleep_ms(500)\n"
+  },
+  lua: {
+    label: "Lua 5.4.7 (lua -i)",
+    files: { "app.elf": "apps/t_lua.elf" },
+    args: [],
+    mode: "line",
+    hint: "The standard Lua interpreter, unchanged, on the C3's console.",
+    script: "function fib(n) if n < 2 then return n end return fib(n-1) + fib(n-2) end\nfor i = 1, 25 do io.write(fib(i), \" \") end print()\nprint(string.format(\"%.10f\", math.pi), 2^63, math.maxinteger)\n"
+  },
+  mruby: {
+    label: "mruby 3.4.0 (mirb)",
+    files: { "app.elf": "apps/t_mruby.elf" },
+    args: [],
+    mode: "line",
+    hint: "mruby's interactive shell, unchanged, with the stdlib, math and metaprogramming gems.",
+    script: "(1..10).map { |i| i * i }\nclass Dog; def speak = \"Woof\"; end\nDog.new.speak\n2 ** 100\n"
+  },
+  button: {
+    label: "C app: wait for the button (t_button)",
+    files: { "app.elf": "apps/t_button.elf" },
+    args: [],
+    mode: "line",
+    hint: "An ESP-IDF C test app: polls GPIO9 for 10 s; press BUTTON and the LED on GPIO8 lights.",
+    script: ""
+  },
+  isr: {
+    label: "C app: GPIO interrupts (t_isr)",
+    files: { "app.elf": "apps/t_isr.elf" },
+    args: [],
+    mode: "line",
+    hint: "An ESP-IDF C test app: a GPIO interrupt on GPIO9 edges, handled by IDF's ISR service. Press BUTTON a few times within a second or so.",
+    script: ""
+  }
+};
+
+const BOARD = {
+  board: "C3WEB",
+  backend: { type: "js" },
+  pins: [
+    { pin: 8, name: "LED", dir: "out" },
+    { pin: 2, name: "LED2", dir: "out" },
+    { pin: 3, name: "LED3", dir: "out" },
+    { pin: 9, name: "BUTTON", dir: "in", initial: 0 },
+    { pin: 4, name: "SWITCH", dir: "in", initial: 0 }
+  ]
+};
+
+const $ = (id) => document.getElementById(id);
+const appSel = $("app"), speedSel = $("speed"), runBtn = $("run"), stopBtn = $("stop"), ctrlcBtn = $("ctrlc");
+const statusEl = $("status"), clockEl = $("clock"), termEl = $("term"), pinsEl = $("pins");
+const scriptEl = $("script"), sendBtn = $("send");
+
+let worker = null, app = null, lineBuf = "";
+const encoder = new TextEncoder();
+const cache = new Map();
+
+for (const [k, a] of Object.entries(APPS)) {
+  const o = document.createElement("option");
+  o.value = k; o.textContent = a.label;
+  appSel.append(o);
+}
+
+/* ---- terminal: lines + cursor; handles CR, LF, BS, ESC[K, ESC[nD/C ---- */
+const term = { lines: [""], row: 0, col: 0, esc: null };
+function termPut(ch) {
+  let line = term.lines[term.row];
+  if (line.length < term.col) line = line.padEnd(term.col);
+  term.lines[term.row] = line.slice(0, term.col) + ch + line.slice(term.col + 1);
+  term.col++;
+}
+function termWrite(text) {
+  for (const ch of text) {
+    if (term.esc !== null) {
+      term.esc += ch;
+      if (/[A-Za-z]/.test(ch)) {
+        const m = /^\[(\d*)([A-Za-z])$/.exec(term.esc);
+        if (m) {
+          const n = m[1] ? parseInt(m[1], 10) : 1;
+          if (m[2] === "K") term.lines[term.row] = term.lines[term.row].slice(0, term.col);
+          else if (m[2] === "D") term.col = Math.max(0, term.col - n);
+          else if (m[2] === "C") term.col += n;
+        }
+        term.esc = null;
+      } else if (term.esc.length > 12) term.esc = null;
+      continue;
+    }
+    if (ch === "\x1b") term.esc = "";
+    else if (ch === "\r") term.col = 0;
+    else if (ch === "\n") { term.row++; term.col = 0; if (term.row >= term.lines.length) term.lines.push(""); }
+    else if (ch === "\b") term.col = Math.max(0, term.col - 1);
+    else if (ch === "\x07") { /* bell */ }
+    else termPut(ch);
+  }
+  if (term.lines.length > 2000) { const d = term.lines.length - 2000; term.lines.splice(0, d); term.row -= d; }
+  render();
+}
+function render() {
+  const before = term.lines.slice(0, term.row).join("\n");
+  let line = term.lines[term.row];
+  if (app && app.mode === "line") line += lineBuf;
+  const col = app && app.mode === "line" ? line.length : term.col;
+  const cur = line[col] || " ";
+  const atEnd = termEl.scrollTop + termEl.clientHeight >= termEl.scrollHeight - 30;
+  termEl.textContent = "";
+  termEl.append(before + (term.row ? "\n" : "") + line.slice(0, col));
+  const c = document.createElement("span"); c.className = "cur"; c.textContent = cur;
+  termEl.append(c, line.slice(col + 1) + "\n" + term.lines.slice(term.row + 1).join("\n"));
+  if (atEnd) termEl.scrollTop = termEl.scrollHeight;
+}
+function termClear() { term.lines = [""]; term.row = 0; term.col = 0; term.esc = null; lineBuf = ""; render(); }
+
+/* ---- board ---- */
+const pinEls = new Map();
+function buildBoard() {
+  pinsEl.textContent = "";
+  for (const p of BOARD.pins) {
+    const div = document.createElement("div"); div.className = "pin";
+    const led = document.createElement("span"); led.className = "led" + (p.dir === "in" ? " in" : "");
+    const name = document.createElement("span"); name.className = "name"; name.textContent = "GPIO" + p.pin + " " + p.name;
+    div.append(led, name);
+    const st = { led, level: p.initial || 0, p };
+    if (p.dir === "in") {
+      const b = document.createElement("button"); b.type = "button";
+      if (p.name === "BUTTON") {
+        b.textContent = "press";
+        const set = (v) => { st.level = v; b.classList.toggle("down", !!v); showPin(st); sendPin(p.pin, v); };
+        b.addEventListener("pointerdown", (e) => { e.preventDefault(); set(1); });
+        for (const ev of ["pointerup", "pointerleave", "pointercancel"]) b.addEventListener(ev, () => { if (st.level) set(0); });
+      } else {
+        b.textContent = "off";
+        b.addEventListener("click", () => { st.level ^= 1; b.textContent = st.level ? "on" : "off"; b.classList.toggle("down", !!st.level); showPin(st); sendPin(p.pin, st.level); });
+      }
+      div.append(b);
+    }
+    pinsEl.append(div);
+    pinEls.set(p.pin, st);
+    showPin(st);
+  }
+}
+function showPin(st) { st.led.classList.toggle("on", !!st.level && st.p.dir === "out" || (st.p.dir === "in" && !!st.level)); }
+function sendPin(pin, v) { if (worker) worker.postMessage({ type: "pin", pin, value: v }); }
+function gpioChanged(pin, out, value) {
+  const st = pinEls.get(pin);
+  if (!st || st.p.dir !== "out") return;
+  st.level = out ? value : 0;
+  showPin(st);
+}
+
+/* ---- running ---- */
+async function fetchBytes(url) {
+  if (!cache.has(url)) {
+    cache.set(url, fetch(url).then((r) => {
+      if (!r.ok) throw new Error("cannot fetch " + url + " (" + r.status + ")");
+      return r.arrayBuffer();
+    }));
+  }
+  return (await cache.get(url)).slice(0);
+}
+
+function setRunning(on, msg) {
+  runBtn.disabled = on; stopBtn.disabled = !on; ctrlcBtn.disabled = !on || app.mode !== "raw";
+  appSel.disabled = on;
+  if (msg) statusEl.textContent = msg;
+}
+
+function stop(msg) {
+  if (worker) worker.terminate();
+  worker = null;
+  setRunning(false, msg);
+}
+
+async function run() {
+  app = APPS[appSel.value];
+  termClear();
+  buildBoard();
+  setRunning(true, "Loading " + app.label + "...");
+  try {
+    const files = { "rom.elf": await fetchBytes("apps/esp32c3_rev3_rom.elf"),
+                    "board.json": encoder.encode(JSON.stringify(BOARD)).buffer };
+    for (const [name, url] of Object.entries(app.files)) files[name] = await fetchBytes(url);
+    worker = new Worker("c3-worker.js");
+    worker.onmessage = ({ data }) => {
+      if (data.type === "output") termWrite(data.text);
+      else if (data.type === "gpio") gpioChanged(data.pin, data.out, data.value);
+      else if (data.type === "time") clockEl.textContent = "t = " + (data.ms / 1000).toFixed(2) + " s";
+      else if (data.type === "done") stop(data.message);
+    };
+    worker.onerror = (e) => { e.preventDefault(); stop("Error: " + e.message); };
+    for (const st of pinEls.values()) if (st.p.dir === "in") sendPin(st.p.pin, st.level);
+    const args = ["--rom", "rom.elf", "--gpio", "board.json", ...app.args, "app.elf"];
+    worker.postMessage({ type: "start", files, args, speed: Number(speedSel.value) },
+                       Object.values(files));
+    statusEl.textContent = "Running " + app.label + ".";
+    scriptEl.value = app.script;
+    $("modehint").textContent = app.mode === "raw" ? "Keys go straight to MicroPython (Tab completes, Ctrl-C interrupts)."
+                                                  : "Lines are sent on Enter.";
+    termEl.focus();
+  } catch (e) {
+    stop("Error: " + e.message);
+  }
+}
+
+function sendBytes(s) { if (worker) worker.postMessage({ type: "input", bytes: encoder.encode(s) }); }
+
+termEl.addEventListener("keydown", (e) => {
+  if (!worker || !app || e.metaKey) return;
+  let s = null;
+  if (e.ctrlKey && e.key.length === 1) {
+    const c = e.key.toUpperCase().charCodeAt(0);
+    if (c >= 64 && c < 96) s = String.fromCharCode(c - 64);
+    if (e.key === "v") return;                         /* let paste happen */
+  } else if (e.key === "Enter") s = "\r";
+  else if (e.key === "Backspace") s = "\x7f";
+  else if (e.key === "Tab") s = "\t";
+  else if (e.key === "ArrowUp") s = "\x1b[A";
+  else if (e.key === "ArrowDown") s = "\x1b[B";
+  else if (e.key === "ArrowLeft") s = "\x1b[D";
+  else if (e.key === "ArrowRight") s = "\x1b[C";
+  else if (e.key.length === 1) s = e.key;
+  if (s === null) return;
+  e.preventDefault();
+  if (app.mode === "raw") { sendBytes(s); return; }
+  if (s === "\r") { termWrite(lineBuf + "\r\n"); sendBytes(lineBuf + "\r"); lineBuf = ""; }
+  else if (s === "\x7f") { lineBuf = lineBuf.slice(0, -1); render(); }
+  else if (s.length === 1 && s >= " ") { lineBuf += s; render(); }
+  else if (s === "\x03") { lineBuf = ""; termWrite("^C\r\n"); }
+});
+termEl.addEventListener("paste", (e) => {
+  if (!worker || !app) return;
+  e.preventDefault();
+  const text = (e.clipboardData || window.clipboardData).getData("text");
+  sendScript(text);
+});
+
+function sendScript(text) {
+  if (!worker || !app) return;
+  const lines = text.replace(/\r\n/g, "\n").replace(/\n+$/, "").split("\n");
+  if (app.mode === "raw") {
+    sendBytes("\x05" + lines.join("\r") + "\r\x04");   /* paste mode: Ctrl-E ... Ctrl-D */
+  } else {
+    for (const l of lines) { termWrite(l + "\r\n"); sendBytes(l + "\r"); }
+  }
+  termEl.focus();
+}
+
+runBtn.addEventListener("click", run);
+stopBtn.addEventListener("click", () => stop("Stopped."));
+ctrlcBtn.addEventListener("click", () => { sendBytes("\x03"); termEl.focus(); });
+sendBtn.addEventListener("click", () => sendScript(scriptEl.value));
+speedSel.addEventListener("change", () => { if (worker) worker.postMessage({ type: "speed", value: Number(speedSel.value) }); });
+appSel.addEventListener("change", () => { $("apphint").textContent = APPS[appSel.value].hint; scriptEl.value = APPS[appSel.value].script; });
+$("apphint").textContent = APPS[appSel.value].hint;
+scriptEl.value = APPS[appSel.value].script;
+buildBoard();
+render();
