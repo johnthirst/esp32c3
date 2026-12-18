@@ -33,6 +33,15 @@ const APPS = {
     hint: "mruby's interactive shell, unchanged, with the stdlib, math and metaprogramming gems.",
     script: "(1..10).map { |i| i * i }\nclass Dog; def speak = \"Woof\"; end\nDog.new.speak\n2 ** 100\n"
   },
+  rpgle: {
+    label: "RPGLE: board demo (abasic -> C -> ESP-IDF)",
+    files: { "app.elf": "apps/rpgle_demo.elf" },
+    args: [],
+    mode: "line",
+    hint: "An RPGLE program, compiled to C by the abasic compiler and built with ESP-IDF into C3 firmware. The POT slider sets the LED's brightness (PWM), holding BUTTON lights LED2, and SWITCH on makes LED3 blink. It prints a line whenever something changes; Stop ends it. Its pin calls are dcl-pr ExtProc prototypes from a GPIO copybook.",
+    source: { "c3demo.rpgle": "apps/c3demo.rpgle.txt", "GPIO copybook": "apps/GPIO.rpgle.txt" },
+    script: ""
+  },
   button: {
     label: "C app: wait for the button (t_button)",
     files: { "app.elf": "apps/t_button.elf" },
@@ -320,8 +329,21 @@ exampleSel.addEventListener("change", () => {
   scriptEl.value = scriptsOf(APPS[appSel.value])[exampleSel.value] || "";
   sendBtn.disabled = !worker || !scriptEl.value.trim();
 });
-appSel.addEventListener("change", () => { $("apphint").textContent = APPS[appSel.value].hint; fillExamples(APPS[appSel.value]); });
+function showSource(a) {
+  const el = $("appsrc");
+  el.textContent = "";
+  if (!a.source) return;
+  el.append("Source: ");
+  Object.entries(a.source).forEach(([name, url], i) => {
+    if (i) el.append(", ");
+    const link = document.createElement("a");
+    link.href = url; link.target = "_blank"; link.rel = "noopener"; link.textContent = name;
+    el.append(link);
+  });
+}
+appSel.addEventListener("change", () => { $("apphint").textContent = APPS[appSel.value].hint; showSource(APPS[appSel.value]); fillExamples(APPS[appSel.value]); });
 $("apphint").textContent = APPS[appSel.value].hint;
+showSource(APPS[appSel.value]);
 fillExamples(APPS[appSel.value]);
 buildBoard();
 render();

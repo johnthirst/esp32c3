@@ -1,0 +1,46 @@
+**FREE
+// ------------------------------------------------------------
+// GPIO -- pin I/O prototypes for the C backend's pin runtime
+// (MMBasic-style SETPIN/PIN/PWM/PAUSE, see [[abasic_gpio_builtins_feature]]).
+// On the ESP32-C3 they call ESP-IDF's GPIO, LEDC and ADC drivers;
+// built for any other host the pins are simulated.
+// These ExtProc names are this project's runtime, not an IBM i
+// service program.
+// ------------------------------------------------------------
+dcl-c PINOFF 0;
+dcl-c DIN 1;
+dcl-c DOUT 2;
+dcl-c AIN 3;
+dcl-c NOPULL 0;
+dcl-c PULLUP 1;
+dcl-c PULLDOWN 2;
+
+// SetPin(pin : mode : pull) -- mode PINOFF/DIN/DOUT/AIN; pull for DIN
+dcl-pr SetPin int(10) extproc('setpin');
+  pin float(8) value;
+  mode float(8) value;
+  pull float(8) value;
+end-pr;
+
+// PinRead(pin) -- 0/1, or volts on an AIN pin
+dcl-pr PinRead float(8) extproc('pin');
+  pin float(8) value;
+end-pr;
+
+// PinWrite(pin : level) -- any non-zero level is 1
+dcl-pr PinWrite int(10) extproc('pinset');
+  pin float(8) value;
+  level float(8) value;
+end-pr;
+
+// Pwm(pin : hz : duty%) -- a channel per pin (6), a timer per frequency (4)
+dcl-pr Pwm int(10) extproc('pwm');
+  pin float(8) value;
+  hz float(8) value;
+  duty float(8) value;
+end-pr;
+
+// Pause(ms)
+dcl-pr Pause int(10) extproc('pause');
+  ms float(8) value;
+end-pr;

@@ -1,0 +1,75 @@
+**FREE
+ctl-opt dftactgrp(*no) actgrp(*caller);
+// ------------------------------------------------------------
+// c3demo -- RPGLE on the ESP32-C3. abasic compiles it to C, ESP-IDF
+// builds the C as firmware, and the web page runs that firmware.
+// Board: POT slider (GPIO1) sets the LED's brightness (GPIO8, PWM);
+// BUTTON (GPIO9) lights LED2; SWITCH (GPIO4) on makes LED3 blink.
+// Pin calls: COPYSRC,GPIO (dcl-pr extproc to the C backend's pin
+// runtime -- this project's, not an IBM i service program).
+// ------------------------------------------------------------
+/COPY COPYSRC,GPIO
+
+dcl-s volts float(8);
+dcl-s duty int(10);
+dcl-s lastDuty int(10) inz(-100);
+dcl-s btn int(10);
+dcl-s lastBtn int(10) inz(-1);
+dcl-s sw int(10);
+dcl-s lastSw int(10) inz(-1);
+dcl-s tick int(10);
+dcl-s msg char(60);
+
+SetPin(1 : AIN : NOPULL);
+SetPin(9 : DIN : NOPULL);
+SetPin(4 : DIN : NOPULL);
+SetPin(2 : DOUT : NOPULL);
+SetPin(3 : DOUT : NOPULL);
+dsply 'RPGLE on the ESP32-C3. POT dims LED, BUTTON lights LED2,';
+dsply 'SWITCH blinks LED3. Stop ends the program.';
+
+dow 1 = 1;
+  volts = PinRead(1);
+  duty = %inth(volts / 2.8 * 100);
+  if duty > 100;
+    duty = 100;
+  endif;
+  if %abs(duty - lastDuty) >= 3;
+    Pwm(8 : 1000 : duty);
+    msg = 'POT ' + %char(%inth(volts * 1000)) + ' mV -> LED '
+          + %char(duty) + '%';
+    dsply msg;
+    lastDuty = duty;
+  endif;
+
+  btn = %int(PinRead(9));
+  if btn <> lastBtn;
+    PinWrite(2 : btn);
+    if btn = 1;
+      dsply 'BUTTON down: LED2 on';
+    elseif lastBtn = 1;
+      dsply 'BUTTON up: LED2 off';
+    endif;
+    lastBtn = btn;
+  endif;
+
+  sw = %int(PinRead(4));
+  if sw <> lastSw;
+    if sw = 1;
+      dsply 'SWITCH on: LED3 blinks';
+    elseif lastSw = 1;
+      dsply 'SWITCH off';
+    endif;
+    lastSw = sw;
+  endif;
+  tick = tick + 1;
+  if sw = 1;
+    PinWrite(3 : %rem(%div(tick : 5) : 2));
+  else;
+    PinWrite(3 : 0);
+  endif;
+
+  Pause(50);
+enddo;
+
+return;
