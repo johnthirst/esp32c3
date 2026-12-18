@@ -7,6 +7,7 @@
                    {type:"input", bytes: Uint8Array}   console (UART0 RX)
                    {type:"pin", pin, value}            input pin level from the page
                    {type:"speed", value}               virtual ms per wall ms
+                   {type:"stop"}                       (tests; the page terminates the worker)
    worker -> page  {type:"output", text}  {type:"gpio", pin, out, value}
                    {type:"time", ms}      {type:"done", code, message}            */
 
@@ -239,5 +240,9 @@ onmessage = ({ data }) => {
     pinLevels.set(data.pin, data.value ? 1 : 0);
   } else if (data.type === "speed") {
     speed = data.value;
+  } else if (data.type === "stop") {        /* the page terminates the worker instead */
+    running = false;
+    if (timer) clearTimeout(timer);
+    timer = null;
   }
 };
