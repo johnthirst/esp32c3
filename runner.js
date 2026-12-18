@@ -11,7 +11,7 @@ const APPS = {
     files: { "app.elf": "apps/micropython.elf", "partitions.bin": "apps/partitions.bin" },
     args: ["--flash-mb", "4", "--partitions", "partitions.bin"],
     mode: "raw",
-    hint: "The official esp32 port, unchanged. Try machine.Pin(8, machine.Pin.OUT).on(), or send the button/LED demo below (SWITCH off: blink, BUTTON toggles LED3 by interrupt; SWITCH on: reaction game; Ctrl-C stops). Files you write live in the emulated flash until you stop.",
+    hint: "The official esp32 port, unchanged. Try machine.Pin(8, machine.Pin.OUT).on(), or press Send script for the button/LED demo (SWITCH off: blink, BUTTON toggles LED3 by interrupt; SWITCH on: reaction game; Ctrl-C stops). Files you write live in the emulated flash until you stop.",
     script: "# Button + LED demo for the c3_interp board\n#   SWITCH off: LED blinks; each BUTTON press toggles LED3 (via an interrupt)\n#   SWITCH on:  reaction game - press BUTTON as soon as LED2 lights\n#   Ctrl-C stops\nimport machine, time, random\n\nled  = machine.Pin(8, machine.Pin.OUT)\nled2 = machine.Pin(2, machine.Pin.OUT)\nled3 = machine.Pin(3, machine.Pin.OUT)\nbtn  = machine.Pin(9, machine.Pin.IN)\nsw   = machine.Pin(4, machine.Pin.IN)\n\npresses = 0\ndef on_press(pin):\n    global presses\n    presses += 1\n    led3.value(not led3.value())\n\nirq = btn.irq(trigger=machine.Pin.IRQ_RISING, handler=on_press)\n\ndef reaction():\n    led.off()\n    print(\"get ready...\")\n    time.sleep_ms(random.randint(1000, 3000))\n    if btn.value():\n        print(\"too early!\")\n        return\n    led2.on()\n    t0 = time.ticks_ms()\n    while not btn.value():\n        if time.ticks_diff(time.ticks_ms(), t0) > 3000:\n            led2.off()\n            print(\"too slow\")\n            return\n        time.sleep_ms(1)\n    led2.off()\n    print(\"reaction:\", time.ticks_diff(time.ticks_ms(), t0), \"ms\")\n    while btn.value():\n        time.sleep_ms(10)\n\nprint(\"SWITCH off: blink + BUTTON toggles LED3; SWITCH on: reaction game\")\ntry:\n    while True:\n        if sw.value():\n            reaction()\n        else:\n            led.value(not led.value())\n            time.sleep_ms(300)\nexcept KeyboardInterrupt:\n    for p in (led, led2, led3):\n        p.off()\n    print(\"stopped after\", presses, \"button presses\")\n"
   },
   lua: {
@@ -129,8 +129,8 @@ const pinEls = new Map();
 function buildBoard() {
   pinsEl.textContent = "";
   for (const p of BOARD.pins) {
-    const div = document.createElement("div"); div.className = "pin";
-    const led = document.createElement("span"); led.className = "led" + (p.dir === "in" ? " in" : "");
+    const div = document.createElement("div"); div.className = "pin " + p.dir;
+    const led = document.createElement("span"); led.className = p.dir === "in" ? "lvl" : "led";
     const name = document.createElement("span"); name.className = "name"; name.textContent = "GPIO" + p.pin + " " + p.name;
     div.append(led, name);
     const st = { led, level: p.initial || 0, p };
@@ -152,7 +152,10 @@ function buildBoard() {
     showPin(st);
   }
 }
-function showPin(st) { st.led.classList.toggle("on", !!st.level && st.p.dir === "out" || (st.p.dir === "in" && !!st.level)); }
+function showPin(st) {
+  if (st.p.dir === "in") { st.led.classList.toggle("high", !!st.level); st.led.textContent = st.level ? "HIGH" : "LOW"; }
+  else st.led.classList.toggle("on", !!st.level);
+}
 function sendPin(pin, v) { if (worker) worker.postMessage({ type: "pin", pin, value: v }); }
 function gpioChanged(pin, out, value) {
   const st = pinEls.get(pin);
@@ -174,6 +177,7 @@ async function fetchBytes(url) {
 
 function setRunning(on, msg) {
   runBtn.disabled = on; stopBtn.disabled = !on; ctrlcBtn.disabled = !on || app.mode !== "raw";
+  sendBtn.disabled = !on || !scriptEl.value.trim();
   appSel.disabled = on;
   if (msg) statusEl.textContent = msg;
 }
@@ -207,6 +211,7 @@ async function run() {
                        Object.values(files));
     statusEl.textContent = "Running " + app.label + ".";
     scriptEl.value = app.script;
+    sendBtn.disabled = !app.script;
     $("modehint").textContent = app.mode === "raw" ? "Keys go straight to MicroPython (Tab completes, Ctrl-C interrupts)."
                                                   : "Lines are sent on Enter.";
     termEl.focus();
@@ -262,6 +267,7 @@ runBtn.addEventListener("click", run);
 stopBtn.addEventListener("click", () => stop("Stopped."));
 ctrlcBtn.addEventListener("click", () => { sendBytes("\x03"); termEl.focus(); });
 sendBtn.addEventListener("click", () => sendScript(scriptEl.value));
+scriptEl.addEventListener("input", () => { sendBtn.disabled = !worker || !scriptEl.value.trim(); });
 speedSel.addEventListener("change", () => { if (worker) worker.postMessage({ type: "speed", value: Number(speedSel.value) }); });
 appSel.addEventListener("change", () => { $("apphint").textContent = APPS[appSel.value].hint; scriptEl.value = APPS[appSel.value].script; });
 $("apphint").textContent = APPS[appSel.value].hint;

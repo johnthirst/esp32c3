@@ -27,7 +27,11 @@
     .pin { display: flex; align-items: center; gap: .6rem; margin: .45rem 0; }
     .led { width: 1.4rem; height: 1.4rem; border-radius: 50%; background: #3a3f44; border: 2px solid #222; flex: none; }
     .led.on { background: #ff4d4d; box-shadow: 0 0 10px 3px #ff4d4daa; }
-    .led.in { background: #ddd; border-color: #999; }
+    .lvl { min-width: 2.6rem; text-align: center; font: 600 11px ui-monospace, Consolas, monospace; padding: .2rem .3rem;
+           border-radius: 4px; background: #d0d7de; color: #57606a; flex: none; }
+    .lvl.high { background: #1f883d; color: #fff; }
+    .pin.in .name::after { content: " (input)"; color: #8c959f; }
+    button#send { background: #ddf4ff; border-color: #0969da; }
     .pin .name { font-family: ui-monospace, Consolas, monospace; font-size: 13px; flex: 1; }
     .pin button { padding: .2rem .6rem; font-size: 13px; }
     .pin button.down { background: #0969da; color: #fff; }
@@ -53,25 +57,25 @@
     <button id="run" type="button">Run</button>
     <button id="stop" type="button" disabled>Stop</button>
     <button id="ctrlc" type="button" disabled title="Send Ctrl-C">Ctrl-C</button>
+    <button id="send" type="button" disabled title="Send the script below to the REPL">Send script</button>
     <span id="status" role="status">Ready.</span>
     <span id="clock"></span>
   </div>
   <p class="hint" id="apphint"></p>
+  <details id="scriptbox">
+    <summary>Script for <em>Send script</em> (edit it here)</summary>
+    <textarea id="script" rows="10"></textarea>
+  </details>
 
   <div class="main">
     <div>
       <div id="term" tabindex="0" aria-label="Console (UART0)"></div>
       <p class="hint">Click the console and type. <span id="modehint"></span></p>
-      <details id="scriptbox">
-        <summary>Send a script</summary>
-        <textarea id="script" rows="8"></textarea>
-        <div class="row"><button id="send" type="button">Send to the REPL</button></div>
-      </details>
     </div>
     <div class="board">
       <h3>Board: GPIO</h3>
       <div id="pins"></div>
-      <p class="hint">Outputs light up when the firmware drives them high. BUTTON is high while held; SWITCH toggles.</p>
+      <p class="hint">Outputs light up when the firmware drives them high; inputs show the level the firmware reads (BUTTON is high while held, SWITCH toggles). Nothing lights until code drives a pin: try <em>Send script</em>.</p>
     </div>
   </div>
 
